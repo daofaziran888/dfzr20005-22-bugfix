@@ -88,11 +88,25 @@ def create_entry(module: str, payload: EntryPayload) -> ActionResult:
     entry, missing = service.create_entry(payload.values)
     if missing:
         return ActionResult(ok=False, message=f"缺少必填字段：{'、'.join(missing)}")
-    return ActionResult(ok=True, message=f"{service.ENTITY}已登记", entry=entry)
+    # 去重登记会返回已有号码持有人，用它自带的说明告诉前端本次没有新增对外记录。
+    message = f"{service.ENTITY}已登记"
+    if entry and entry.get("message"):
+        message = str(entry["message"])
+    return ActionResult(ok=True, message=message, entry=entry)
 
 
 @router.post("/{module}/{entry_id}/actions", response_model=ActionResult)
 def run_action(module: str, entry_id: int, payload: ActionPayload) -> ActionResult:
     service = require_service(module)
-    entry, message = service.run_action(entry_id, payload.action.strip())
+    entry, message = service.run_action(entry_id, payload.action.strip(), payload.values)
     return ActionResult(ok=entry is not None, message=message, entry=entry)
+
+
+@router.get("/customer_fb/credentials/{credential}", response_model=dict)
+def lookup_customer_credential(credential: str) -> dict[str, Any]:
+    """买家凭回执号或客诉号查办理进度：本轮是已立案还是收件待确认。"""
+    service = require_service("customer_fb")
+    result = service.lookup_credential(credential)
+    if result is None:
+        raise HTTPException(status_code=404, detail=f"未找到凭据 {credential}")
+    return result

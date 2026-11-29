@@ -90,6 +90,22 @@
       <span>共 {{ total }} 条{{ meta.name }}记录</span>
       <span v-if="errorMessage" class="error-text">{{ errorMessage }}</span>
     </footer>
+
+    <div v-if="pendingAction" class="modal-backdrop" data-testid="action-modal">
+      <form class="modal" @submit.prevent="submitAction">
+        <h3>{{ pendingAction.action }}：记录 {{ pendingAction.row.id }}</h3>
+        <label v-for="field in actionFields" :key="field" class="create-field">
+          <span>{{ field }}</span>
+          <input v-model="actionValues[field]" :data-testid="`action-${field}`" />
+        </label>
+        <div class="page-actions">
+          <button class="btn" type="button" @click="pendingAction = null">取消</button>
+          <button class="btn primary" data-testid="submit-action" type="submit">
+            提交{{ pendingAction.action }}
+          </button>
+        </div>
+      </form>
+    </div>
   </section>
 </template>
 
@@ -115,6 +131,12 @@ const filterFields = meta.fields.slice(0, 3)
 const showCreate = ref(false)
 const creating = ref(false)
 const createValues = ref<Record<string, string>>({})
+const pendingAction = ref<{ action: string; row: EntryRow } | null>(null)
+const actionValues = ref<Record<string, string>>({})
+const actionFields = computed(() => {
+  if (!pendingAction.value) return []
+  return meta.actionFields?.[pendingAction.value.action] ?? []
+})
 const stats = computed(() => [
   { label: meta.metrics[0], value: total.value },
   { label: meta.metrics[1], value: rows.value.filter((row) => row.status === meta.statuses[1]).length },
@@ -166,9 +188,26 @@ async function submitCreate() {
 }
 
 async function runAction(action: string, row: EntryRow) {
+  const fields = meta.actionFields?.[action] ?? []
+  if (fields.length) {
+    actionValues.value = Object.fromEntries(fields.map((field) => [field, '']))
+    pendingAction.value = { action, row }
+    return
+  }
+  await dispatchAction(action, row, {})
+}
+
+async function submitAction() {
+  if (!pendingAction.value) return
+  const { action, row } = pendingAction.value
+  await dispatchAction(action, row, { ...actionValues.value })
+  pendingAction.value = null
+}
+
+async function dispatchAction(action: string, row: EntryRow, values: Record<string, string>) {
   errorMessage.value = ''
   try {
-    const result = await applyAction(meta.key, Number(row.id), action)
+    const result = await applyAction(meta.key, Number(row.id), action, values)
     if (!result.ok) throw new Error(result.message)
     await reload()
   } catch (error) {

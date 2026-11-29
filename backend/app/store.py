@@ -4,6 +4,8 @@
 """
 from __future__ import annotations
 
+import copy
+import threading
 from typing import Any
 
 from app.seed import SEED_ROWS
@@ -11,8 +13,16 @@ from app.seed import SEED_ROWS
 
 class Store:
     def __init__(self) -> None:
-        self._tables: dict[str, list[dict[str, Any]]] = {
-            name: [dict(row) for row in rows] for name, rows in SEED_ROWS.items()
+        self._tables: dict[str, list[dict[str, Any]]] = {}
+        # 登记和客服办理可能交错，读改写用同一把锁串行化，避免同一份照片落到两个凭据。
+        self.lock = threading.RLock()
+        self.reset()
+
+    def reset(self) -> None:
+        """恢复到示例数据初始状态；测试和本地重置都依赖这个入口。"""
+        self._tables = {
+            name: [copy.deepcopy(row) for row in rows]
+            for name, rows in SEED_ROWS.items()
         }
 
     def module_names(self) -> list[str]:

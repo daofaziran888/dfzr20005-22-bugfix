@@ -1,6 +1,7 @@
 """模块服务基类：共享查询、登记、动作和统计骨架，业务差异留在各模块文件。"""
 from __future__ import annotations
 
+import inspect
 from typing import Any
 
 from app.store import store
@@ -20,8 +21,14 @@ class BaseModuleService:
         Returns (ok, error_message)."""
         return True, ""
 
-    def validate_action(self, entry: dict[str, Any], action: str) -> tuple[bool, str]:
-        """子类可覆写此方法，在执行动作前进行跨模块数据验证。
+    def validate_action(
+        self,
+        entry: dict[str, Any],
+        action: str,
+        values: dict[str, Any] | None = None,
+    ) -> tuple[bool, str]:
+        """子类可覆写此方法，在执行业务动作前进行跨模块数据验证。
+        action 的动作如果需要补充材料，会通过 values 一并传入。
         Returns (ok, error_message)."""
         return True, ""
 
@@ -61,6 +68,10 @@ class BaseModuleService:
         if missing:
             return None, missing
 
+        with store.lock:
+            return self._create_entry_locked(values)
+
+    def _create_entry_locked(self, values: dict[str, Any]) -> tuple[dict[str, Any] | None, list[str]]:
         ok, msg = self.validate_create(values)
         if not ok:
             return None, [msg]
@@ -74,7 +85,21 @@ class BaseModuleService:
         rows.append(entry)
         return entry, []
 
-    def run_action(self, entry_id: int, action: str) -> tuple[dict[str, Any] | None, str]:
+    def run_action(
+        self,
+        entry_id: int,
+        action: str,
+        values: dict[str, Any] | None = None,
+    ) -> tuple[dict[str, Any] | None, str]:
+        with store.lock:
+            return self._run_action_locked(entry_id, action, values)
+
+    def _run_action_locked(
+        self,
+        entry_id: int,
+        action: str,
+        values: dict[str, Any] | None = None,
+    ) -> tuple[dict[str, Any] | None, str]:
         entry = store.find(self.MODULE, entry_id)
         if entry is None:
             return None, f"{self.ENTITY} {entry_id} 不存在或已归档"
@@ -82,7 +107,7 @@ class BaseModuleService:
         if target is None:
             return None, f"动作「{action}」不属于{self.MODULE}可执行范围"
 
-        ok, msg = self.validate_action(entry, action)
+        ok, msg = self._validate_action_compat(entry, action, values)
         if not ok:
             return None, msg
 
@@ -90,6 +115,22 @@ class BaseModuleService:
         entry["pending"] = target != self.STATUS_ORDER[-1]
         entry["abnormal"] = action in self.NEGATIVE_ACTIONS
         return entry, f"{self.ENTITY}已{action}"
+
+    def _validate_action_compat(
+        self,
+        entry: dict[str, Any],
+        action: str,
+        values: dict[str, Any] | None,
+    ) -> tuple[bool, str]:
+        """兼容两种子类签名：只关心动作的模块不必接收 values。"""
+        try:
+            signature = inspect.signature(self.validate_action)
+        except (TypeError, ValueError):
+            return self.validate_action(entry, action, values)
+        accepts_values = len(signature.parameters) >= 3
+        if accepts_values:
+            return self.validate_action(entry, action, values)
+        return self.validate_action(entry, action)  # type: ignore[call-arg]
 
     def domain_snapshot(self) -> dict[str, Any]:
         """返回本模块的状态统计与业务对象，供其他模块读取。"""

@@ -18,6 +18,7 @@ export type ModuleMeta = {
   actions: string[]
   actionTargets: Record<string, string>
   metrics: string[]
+  actionFields?: Record<string, string[]>
 }
 
 export type PageResult = {
@@ -30,6 +31,7 @@ export type PageResult = {
 export type ActionResult = {
   ok: boolean
   message: string
+  entry?: EntryRow & { message?: string; 可受理号码?: string }
 }
 
 export type OverviewResult = {
